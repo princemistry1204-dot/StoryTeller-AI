@@ -1,0 +1,6 @@
+# Virtual environments
+storyteller/
+Backend/venv/
+Frontend/venv/
+**/.venv/
+**/venv/

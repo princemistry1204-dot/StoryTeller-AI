@@ -4,3 +4,15 @@ Backend/venv/
 Frontend/venv/
 **/.venv/
 **/venv/
+
+# Environment variables
+Backend/.env
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# Virtual environment
+venv/
+.venv/

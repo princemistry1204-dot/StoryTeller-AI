@@ -5,7 +5,8 @@ from datetime import datetime
 
 from database import init_db, get_db_connection
 from auth import login_user, register_user
-from ai import generate_story, generate_story_from_audio, get_followup_answer, QuotaExceededError
+from ai import generate_story, generate_story_from_audio, generate_image_prompts, get_followup_answer, QuotaExceededError
+from images import get_story_image_urls
 from schemas import User, UserCreate, Story, StoryCreate, ChatRequest, ChatResponse
 
 app = Flask(__name__)
@@ -49,16 +50,16 @@ def login():
 
 # --- STORY ROUTES ---
 
-def _save_story(user_id, title, res):
+def _save_story(user_id, title, res, images=None):
     with get_db_connection() as conn:
         cursor = conn.execute(
-            "INSERT INTO chats (user_id, title, story, moral, summary, key_points, questions) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (user_id, title, res.story, res.moral, res.summary, json.dumps(res.key_points), json.dumps(res.follow_up_questions))
+            "INSERT INTO chats (user_id, title, story, moral, summary, key_points, questions, images) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, title, res.story, res.moral, res.summary, json.dumps(res.key_points), json.dumps(res.follow_up_questions), json.dumps(images or []))
         )
         conn.commit()
         return cursor.lastrowid
 
-def _story_payload(chat_id, title, res):
+def _story_payload(chat_id, title, res, images=None):
     return {
         "id": chat_id,
         "title": title,
@@ -66,7 +67,8 @@ def _story_payload(chat_id, title, res):
         "moral": res.moral,
         "summary": res.summary,
         "key_points": res.key_points,
-        "questions": res.follow_up_questions
+        "questions": res.follow_up_questions,
+        "images": images or []
     }
 
 @app.route("/stories/generate", methods=["POST"])
@@ -76,9 +78,11 @@ def create_story():
         req = StoryCreate(**data)
         res = generate_story(req.prompt, req.language)
         title = req.prompt[:30] + "..." if len(req.prompt) > 30 else req.prompt
-        chat_id = _save_story(req.user_id, title, res)
+        image_prompts = generate_image_prompts(f"{req.prompt}\n\n{res.story}", req.language)
+        images = get_story_image_urls(image_prompts)
+        chat_id = _save_story(req.user_id, title, res, images)
 
-        return jsonify(_story_payload(chat_id, title, res))
+        return jsonify(_story_payload(chat_id, title, res, images))
     except QuotaExceededError as e:
         return jsonify({"detail": str(e)}), 429
     except Exception as e:
@@ -103,9 +107,11 @@ def create_story_voice():
 
         res = generate_story_from_audio(audio.read(), mime_type, language, text_hint)
         title = res.prompt[:30] + "..." if len(res.prompt) > 30 else res.prompt
-        chat_id = _save_story(user_id, title, res)
+        image_prompts = generate_image_prompts(f"{res.prompt}\n\n{res.story}", language)
+        images = get_story_image_urls(image_prompts)
+        chat_id = _save_story(user_id, title, res, images)
 
-        return jsonify(_story_payload(chat_id, title, res)), 200
+        return jsonify(_story_payload(chat_id, title, res, images)), 200
     except QuotaExceededError as e:
         return jsonify({"detail": str(e)}), 429
     except Exception as e:
@@ -157,6 +163,7 @@ def get_story(story_id):
         "summary": chat['summary'] if 'summary' in chat.keys() else "",
         "key_points": key_points,
         "questions": questions,
+        "images": json.loads(chat['images']) if 'images' in chat.keys() and chat['images'] else [],
         "messages": [dict(m) for m in messages],
         "created_at": created_at.isoformat()
     }), 200

@@ -237,7 +237,7 @@ if "confirm_delete" not in st.session_state:
 
 # New UI State
 if "story_tone" not in st.session_state:
-    st.session_state.story_tone = "Whimsical"
+    st.session_state.story_tone = "Action"
 if "creativity_level" not in st.session_state:
     st.session_state.creativity_level = 5
 if "selected_model" not in st.session_state:
@@ -351,8 +351,8 @@ def user_app():
                                                    index=["English", "Hindi", "Spanish", "French", "German"].index(st.session_state.language))
 
         # New UI controls (session state only for now)
-        st.session_state.story_tone = st.selectbox("Story Tone", ["Whimsical", "Dark", "Epic", "Satirical", "Poetic"],
-                                                   index=["Whimsical", "Dark", "Epic", "Satirical", "Poetic"].index(st.session_state.story_tone))
+        st.session_state.story_tone = st.selectbox("Story Tone", ["Action", "Funny", "Romantic", "Dark", "Epic", "Satirical", "Poetic"],
+                                                   index=["Action","Funny","Romantic", "Dark", "Epic", "Satirical", "Poetic"].index(st.session_state.story_tone))
         st.session_state.creativity_level = st.select_slider("Plot Twist Intensity", options=list(range(1, 11)),
                                                              value=st.session_state.creativity_level)
         st.session_state.selected_model = st.selectbox("Narrator Persona", ["The Dreamer", "The Historian", "The Poet", "The Oracle"])
@@ -374,7 +374,7 @@ def user_app():
         cols = st.columns(3)
         seeds = [
             "A noir mystery set in a steampunk city",
-            "A whimsical tale about a cloud that can't rain",
+            "A Action tale about a cloud that can't rain",
             "An epic journey to the center of a crystal planet",
             "A ghost who just wants to learn how to bake",
             "A secret society of librarians guarding forbidden books",
@@ -434,7 +434,8 @@ def user_app():
                 story_data['story'].replace('\\n', '<br>').replace('\n', '<br>'),
                 escape_html(story_data['moral']),
                 escape_html(story_data.get('summary', '')),
-                [escape_html(kp) for kp in story_data.get('key_points', [])]
+                [escape_html(kp) for kp in story_data.get('key_points', [])],
+                [escape_html(u) for u in story_data.get('images', [])]
             ))
 
             # Delete Story

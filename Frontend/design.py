@@ -136,6 +136,15 @@ body {
     color: var(--ink);
 }
 
+.story-image {
+    width: 100%;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    margin: 24px 0;
+    display: block;
+    animation: fadeIn 0.8s ease-out;
+}
+
 /* --- Info Boxes (Summary & Key Points) --- */
 .info-box {
     background: var(--panel);
@@ -291,7 +300,7 @@ def render_chat_message(role, content):
     </div>
     """
 
-def render_story_container(title, story, moral, summary="", key_points=None):
+def render_story_container(title, story, moral, summary="", key_points=None, images=None):
     summary_html = ""
     if summary:
         summary_html = f"""
@@ -309,6 +318,11 @@ def render_story_container(title, story, moral, summary="", key_points=None):
             <ul>{items}</ul>
         </div>"""
 
+    images_html = ""
+    if images:
+        imgs = "".join(f'<img class="story-image" src="{img}" alt="Story illustration" loading="lazy">' for img in images)
+        images_html = f'<div class="story-gallery" style="margin-top: 32px;">{imgs}</div>'
+
     return f"""
     <div class="reading-container">
         <h1 class="story-title">{title}</h1>
@@ -317,6 +331,7 @@ def render_story_container(title, story, moral, summary="", key_points=None):
                 {story}
             </div>
         </div>
+        {images_html}
         {summary_html}
         {key_points_html}
         <div class="moral-box">

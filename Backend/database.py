@@ -47,4 +47,6 @@ def init_db():
             conn.execute("ALTER TABLE chats ADD COLUMN key_points TEXT DEFAULT '[]'")
         if "questions" not in existing_cols:
             conn.execute("ALTER TABLE chats ADD COLUMN questions TEXT DEFAULT '[]'")
+        if "images" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN images TEXT DEFAULT '[]'")
         conn.commit()

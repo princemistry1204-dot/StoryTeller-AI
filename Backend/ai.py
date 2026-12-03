@@ -1,5 +1,6 @@
 import os
 import re
+import json
 from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.output_parsers import PydanticOutputParser
@@ -101,6 +102,37 @@ def generate_story_from_audio(audio_bytes, mime_type="audio/wav", language="Engl
         raise
     except Exception as e:
         _wrap_error(e, "AI Error")
+
+def generate_image_prompts(story_text, language="English", count=3):
+    """Ask the LLM for short scene descriptions to illustrate the story."""
+    if not API_KEY:
+        return []
+    try:
+        llm = ChatGoogleGenerativeAI(model=MODEL_NAME, google_api_key=API_KEY, max_retries=0)
+        response = llm.invoke([
+            ("system", (
+                f"You illustrate children's storybooks. Given a story, output ONLY a valid JSON array of {count} "
+                f"short image-generation prompts in {language}, each under 20 words, depicting key scenes, characters, "
+                f"or settings from the story. No markdown, no commentary."
+            )),
+            ("human", story_text[:4000])
+        ])
+        content = response.content
+        if isinstance(content, list):
+            content = content[0].get('text', str(content)) if content else str(content)
+        prompts = json.loads(_strip_code_fences(str(content)))
+        if isinstance(prompts, list):
+            cleaned = []
+            for p in prompts:
+                if isinstance(p, dict):
+                    p = p.get("prompt") or p.get("text") or p.get("description") or next(iter(p.values()), "")
+                s = str(p).strip()
+                if s:
+                    cleaned.append(s)
+            return cleaned[:count]
+    except Exception:
+        pass
+    return []
 
 def get_followup_answer(chat_id, question):
     if not API_KEY:

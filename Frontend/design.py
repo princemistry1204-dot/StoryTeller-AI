@@ -136,6 +136,37 @@ body {
     color: var(--ink);
 }
 
+/* --- Info Boxes (Summary & Key Points) --- */
+.info-box {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 24px;
+    margin-top: 24px;
+    animation: fadeIn 0.8s ease-out;
+}
+
+.info-box h3 {
+    margin: 0 0 10px;
+    font: 700 18px var(--story-font);
+    color: var(--accent);
+}
+
+.info-box p, .info-box li {
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.7;
+}
+
+.info-box ul {
+    margin: 0;
+    padding-left: 22px;
+}
+
+.info-box li {
+    margin-bottom: 6px;
+}
+
 /* --- Moral Box --- */
 .moral-box {
     display: grid;
@@ -260,7 +291,24 @@ def render_chat_message(role, content):
     </div>
     """
 
-def render_story_container(title, story, moral):
+def render_story_container(title, story, moral, summary="", key_points=None):
+    summary_html = ""
+    if summary:
+        summary_html = f"""
+        <div class="info-box">
+            <h3>📋 Summary</h3>
+            <p>{summary}</p>
+        </div>"""
+
+    key_points_html = ""
+    if key_points:
+        items = "".join(f"<li>{kp}</li>" for kp in key_points)
+        key_points_html = f"""
+        <div class="info-box">
+            <h3>🗝️ Key Points to Remember</h3>
+            <ul>{items}</ul>
+        </div>"""
+
     return f"""
     <div class="reading-container">
         <h1 class="story-title">{title}</h1>
@@ -269,6 +317,8 @@ def render_story_container(title, story, moral):
                 {story}
             </div>
         </div>
+        {summary_html}
+        {key_points_html}
         <div class="moral-box">
             <div class="moral-icon">🌟</div>
             <div class="moral">

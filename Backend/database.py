@@ -39,4 +39,12 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (chat_id) REFERENCES chats (id)
         )''')
+        # Add columns for newer schema fields if they don't exist yet
+        existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(chats)").fetchall()}
+        if "summary" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN summary TEXT DEFAULT ''")
+        if "key_points" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN key_points TEXT DEFAULT '[]'")
+        if "questions" not in existing_cols:
+            conn.execute("ALTER TABLE chats ADD COLUMN questions TEXT DEFAULT '[]'")
         conn.commit()

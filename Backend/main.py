@@ -1,10 +1,11 @@
+import json
 from flask import Flask, request, jsonify, abort
 from flask_cors import CORS
 from datetime import datetime
 
 from database import init_db, get_db_connection
 from auth import login_user, register_user
-from ai import generate_story, get_followup_answer
+from ai import generate_story, generate_story_from_audio, get_followup_answer, QuotaExceededError
 from schemas import User, UserCreate, Story, StoryCreate, ChatRequest, ChatResponse
 
 app = Flask(__name__)
@@ -48,6 +49,26 @@ def login():
 
 # --- STORY ROUTES ---
 
+def _save_story(user_id, title, res):
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "INSERT INTO chats (user_id, title, story, moral, summary, key_points, questions) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, title, res.story, res.moral, res.summary, json.dumps(res.key_points), json.dumps(res.follow_up_questions))
+        )
+        conn.commit()
+        return cursor.lastrowid
+
+def _story_payload(chat_id, title, res):
+    return {
+        "id": chat_id,
+        "title": title,
+        "story": res.story,
+        "moral": res.moral,
+        "summary": res.summary,
+        "key_points": res.key_points,
+        "questions": res.follow_up_questions
+    }
+
 @app.route("/stories/generate", methods=["POST"])
 def create_story():
     try:
@@ -55,22 +76,38 @@ def create_story():
         req = StoryCreate(**data)
         res = generate_story(req.prompt, req.language)
         title = req.prompt[:30] + "..." if len(req.prompt) > 30 else req.prompt
+        chat_id = _save_story(req.user_id, title, res)
 
-        with get_db_connection() as conn:
-            cursor = conn.execute(
-                "INSERT INTO chats (user_id, title, story, moral) VALUES (?, ?, ?, ?)",
-                (req.user_id, title, res.story, res.moral)
-            )
-            conn.commit()
-            chat_id = cursor.lastrowid
+        return jsonify(_story_payload(chat_id, title, res))
+    except QuotaExceededError as e:
+        return jsonify({"detail": str(e)}), 429
+    except Exception as e:
+        return jsonify({"detail": str(e)}), 500
 
-        return jsonify({
-            "id": chat_id,
-            "title": title,
-            "story": res.story,
-            "moral": res.moral,
-            "questions": res.follow_up_questions
-        }), 200
+@app.route("/stories/generate_voice", methods=["POST"])
+def create_story_voice():
+    try:
+        audio = request.files.get("audio")
+        if audio is None:
+            return jsonify({"detail": "No audio file provided"}), 400
+
+        language = request.form.get("language", "English")
+        user_id = int(request.form.get("user_id", 0))
+        text_hint = request.form.get("text") or None
+        mime_type = (audio.mimetype or "audio/wav").lower()
+        # Normalize WAV variants to the canonical type Gemini expects
+        if "wav" in mime_type or "wave" in mime_type or "x-wav" in mime_type:
+            mime_type = "audio/wav"
+        elif not mime_type.startswith("audio/"):
+            mime_type = "audio/wav"
+
+        res = generate_story_from_audio(audio.read(), mime_type, language, text_hint)
+        title = res.prompt[:30] + "..." if len(res.prompt) > 30 else res.prompt
+        chat_id = _save_story(user_id, title, res)
+
+        return jsonify(_story_payload(chat_id, title, res)), 200
+    except QuotaExceededError as e:
+        return jsonify({"detail": str(e)}), 429
     except Exception as e:
         return jsonify({"detail": str(e)}), 500
 
@@ -105,13 +142,34 @@ def get_story(story_id):
         if isinstance(created_at, str):
             created_at = datetime.strptime(created_at, '%Y-%m-%d %H:%M:%S')
 
+        key_points = json.loads(chat['key_points']) if chat['key_points'] else []
+        questions = json.loads(chat['questions']) if 'questions' in chat.keys() and chat['questions'] else []
+        messages = conn.execute(
+            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY created_at ASC",
+            (story_id,)
+        ).fetchall()
+
     return jsonify({
         "id": chat['id'],
         "title": chat['title'],
         "story": chat['story'],
         "moral": chat['moral'],
+        "summary": chat['summary'] if 'summary' in chat.keys() else "",
+        "key_points": key_points,
+        "questions": questions,
+        "messages": [dict(m) for m in messages],
         "created_at": created_at.isoformat()
     }), 200
+
+@app.route("/stories/<int:story_id>", methods=["DELETE"])
+def delete_story(story_id):
+    with get_db_connection() as conn:
+        conn.execute("DELETE FROM messages WHERE chat_id = ?", (story_id,))
+        cursor = conn.execute("DELETE FROM chats WHERE id = ?", (story_id,))
+        conn.commit()
+        if cursor.rowcount == 0:
+            return jsonify({"detail": "Story not found"}), 404
+    return jsonify({"message": "Story deleted"}), 200
 
 @app.route("/stories/<int:story_id>/chat", methods=["POST"])
 def chat_with_story(story_id):
@@ -126,6 +184,8 @@ def chat_with_story(story_id):
             conn.commit()
 
         return jsonify({"answer": answer}), 200
+    except QuotaExceededError as e:
+        return jsonify({"detail": str(e)}), 429
     except Exception as e:
         return jsonify({"detail": str(e)}), 500
 

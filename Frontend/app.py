@@ -72,6 +72,12 @@ def api_post(endpoint, data, error_context="API request"):
                 st.error("Access denied. You don't have permission for this action")
             elif e.response.status_code == 404:
                 st.error("Resource not found. Please try again")
+            elif e.response.status_code == 429:
+                try:
+                    detail = e.response.json().get("detail", "Daily quota exceeded. Please try again later.")
+                except ValueError:
+                    detail = "Daily quota exceeded. Please try again later."
+                st.error(detail)
             elif e.response.status_code == 500:
                 st.error("Server error. Please try again later")
             else:
@@ -117,6 +123,12 @@ def api_get(endpoint, params=None, error_context="API request"):
                 st.error("Access denied. You don't have permission for this action")
             elif e.response.status_code == 404:
                 st.error("Resource not found. Please try again")
+            elif e.response.status_code == 429:
+                try:
+                    detail = e.response.json().get("detail", "Daily quota exceeded. Please try again later.")
+                except ValueError:
+                    detail = "Daily quota exceeded. Please try again later."
+                st.error(detail)
             elif e.response.status_code == 500:
                 st.error("Server error. Please try again later")
             else:
@@ -128,6 +140,77 @@ def api_get(endpoint, params=None, error_context="API request"):
             else:
                 time.sleep(1)
                 continue
+    return None
+
+def api_delete(endpoint, error_context="API request"):
+    try:
+        res = requests.delete(f"{API_BASE_URL}{endpoint}", timeout=API_TIMEOUT)
+        res.raise_for_status()
+        return True
+    except requests.exceptions.HTTPError as e:
+        if e.response.status_code == 404:
+            st.error("Story not found. It may have already been deleted.")
+        else:
+            st.error(f"{error_context} failed: {e}")
+        return False
+    except requests.exceptions.RequestException as e:
+        st.error(f"{error_context} failed: {e}")
+        return False
+
+def _chat_input_parts(value):
+    """Normalize st.chat_input return value into (text, audio_file)."""
+    if value is None:
+        return None, None
+    if isinstance(value, str):
+        return value, None
+    text = getattr(value, "text", "") or ""
+    try:
+        audio = value.audio
+    except AttributeError:
+        audio = None
+    return text, audio
+
+def api_post_voice(prompt_text, audio_file, language, user_id, error_context="Voice story generation"):
+    """Send a recorded voice prompt to the backend for transcription + story generation."""
+    max_retries = 2
+    for attempt in range(max_retries):
+        try:
+            files = {"audio": (audio_file.name or "recording.wav", audio_file.getvalue(),
+                               audio_file.type or "audio/wav")}
+            data = {"language": language, "user_id": user_id}
+            if prompt_text:
+                data["text"] = prompt_text
+            res = requests.post(f"{API_BASE_URL}/stories/generate_voice",
+                                data=data, files=files, timeout=max(API_TIMEOUT, 120))
+            res.raise_for_status()
+            return res.json()
+        except requests.exceptions.Timeout:
+            if attempt == max_retries - 1:
+                st.error(f"{error_context} timed out. Please try again.")
+            else:
+                time.sleep(1)
+        except requests.exceptions.ConnectionError:
+            if attempt == max_retries - 1:
+                st.error(f"Cannot connect to server. Please check if the backend is running at {API_BASE_URL}")
+            else:
+                time.sleep(1)
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 429:
+                try:
+                    detail = e.response.json().get("detail", "Daily quota exceeded. Please try again later.")
+                except ValueError:
+                    detail = "Daily quota exceeded. Please try again later."
+                st.error(detail)
+            elif e.response.status_code == 500:
+                st.error("Server error. Please try again later")
+            else:
+                st.error(f"{error_context} failed: {e}")
+            return None
+        except requests.exceptions.RequestException as e:
+            if attempt == max_retries - 1:
+                st.error(f"{error_context} failed: {e}")
+            else:
+                time.sleep(1)
     return None
 
 # --- SECURITY HELPERS ---
@@ -149,6 +232,8 @@ if "language" not in st.session_state:
     st.session_state.language = "English"
 if "form_submit_count" not in st.session_state:
     st.session_state.form_submit_count = 0
+if "confirm_delete" not in st.session_state:
+    st.session_state.confirm_delete = None
 
 # New UI State
 if "story_tone" not in st.session_state:
@@ -212,9 +297,9 @@ def auth_page():
             st.subheader("Admin Portal")
             st.write("Access the admin dashboard")
             admin_email = st.text_input("Admin Email", placeholder="admin@storyteller.ai")
-            admin_pass = st.text_input("Password", type="password", placeholder="••••••••")
+            admin_pass = st.text_input("Password", type="password", placeholder="admin123")
             if st.form_submit_button("Access Dashboard"):
-                user = api_post("/auth/login", {"email": admin_email, "password": password}, error_context="Admin login")
+                user = api_post("/auth/login", {"email": admin_email, "password": admin_pass}, error_context="Admin login")
                 if user:
                     if user.get("role") == "admin":
                         st.session_state.authenticated = True
@@ -314,14 +399,19 @@ def user_app():
                             st.error("Failed to generate story")
 
         st.divider()
-        prompt = st.chat_input("What story would you like to create today?")
-        if prompt:
+        chat_value = st.chat_input("What story would you like to create today?", accept_audio=True)
+        prompt_text, audio_file = _chat_input_parts(chat_value)
+        if audio_file is not None or prompt_text:
             with st.spinner("Creating your story..."):
-                res = api_post("/stories/generate", {
-                    "prompt": prompt,
-                    "language": st.session_state.language,
-                    "user_id": user['id']
-                }, error_context="Story generation")
+                if audio_file is not None:
+                    res = api_post_voice(prompt_text, audio_file,
+                                         st.session_state.language, user['id'])
+                else:
+                    res = api_post("/stories/generate", {
+                        "prompt": prompt_text,
+                        "language": st.session_state.language,
+                        "user_id": user['id']
+                    }, error_context="Story generation")
                 if res:
                     st.session_state.current_chat_id = res['id']
                     st.rerun()
@@ -333,16 +423,41 @@ def user_app():
         story_data = api_get(f"/stories/{chat_id}", error_context="Loading story")
 
         if story_data:
-            # Load chat history if not already loaded
-            if not st.session_state.chat_history and 'messages' in story_data:
-                st.session_state.chat_history = story_data['messages']
+            # Load chat history when switching stories
+            if st.session_state.get('loaded_chat_id') != chat_id:
+                st.session_state.chat_history = story_data.get('messages', [])
+                st.session_state.loaded_chat_id = chat_id
 
             # Render Story with new design
             st.html(design.render_story_container(
-                story_data['title'],
+                escape_html(story_data['title']),
                 story_data['story'].replace('\\n', '<br>').replace('\n', '<br>'),
-                story_data['moral']
+                escape_html(story_data['moral']),
+                escape_html(story_data.get('summary', '')),
+                [escape_html(kp) for kp in story_data.get('key_points', [])]
             ))
+
+            # Delete Story
+            if st.session_state.get('confirm_delete') == chat_id:
+                st.warning("⚠️ This will permanently delete the story and its chat history.")
+                col_del, col_cancel = st.columns(2)
+                with col_del:
+                    if st.button("Yes, delete permanently", key=f"confirm_del_{chat_id}", type="primary"):
+                        res = api_delete(f"/stories/{chat_id}", error_context="Deleting story")
+                        if res is not False:
+                            st.session_state.current_chat_id = None
+                            st.session_state.chat_history = []
+                            st.session_state.loaded_chat_id = None
+                            st.session_state.confirm_delete = None
+                            st.rerun()
+                with col_cancel:
+                    if st.button("Cancel", key=f"cancel_del_{chat_id}"):
+                        st.session_state.confirm_delete = None
+                        st.rerun()
+            else:
+                if st.button("🗑️ Delete Story", key=f"delete_{chat_id}"):
+                    st.session_state.confirm_delete = chat_id
+                    st.rerun()
 
             st.divider()
             st.markdown("## 💬 Chat about this story")
@@ -352,6 +467,28 @@ def user_app():
                 role = msg['role']
                 content = msg['content']
                 st.html(design.render_chat_message(role, escape_html(content)))
+
+            # Suggested follow-up questions
+            suggested = story_data.get('questions') or []
+            if suggested:
+                asked = st.session_state.setdefault('asked_questions', {}).setdefault(chat_id, set())
+                st.markdown("#### ❓ Ask the storyteller")
+                for i, q in enumerate(suggested):
+                    if st.button(q, key=f"fq_{chat_id}_{i}", disabled=(q in asked), use_container_width=True):
+                        st.html(design.render_chat_message("user", escape_html(q)))
+                        st.session_state.chat_history.append({"role": "user", "content": q})
+                        with st.status("✨ Weaving your answer...", expanded=True) as status:
+                            res = api_post(f"/stories/{chat_id}/chat", {"question": q, "user_id": user['id']}, error_context="Follow-up question")
+                            if res:
+                                answer = res['answer']
+                                st.html(design.render_chat_message("assistant", escape_html(answer)))
+                                st.session_state.chat_history.append({"role": "assistant", "content": answer})
+                                asked.add(q)
+                                status.update(label="Answer complete!", state="complete", expanded=False)
+                            else:
+                                st.error("Failed to get an answer")
+                                status.update(label="Error occurred", state="error")
+                        st.rerun()
 
             # Chat Input
             if question := st.chat_input("Ask about this story..."):
